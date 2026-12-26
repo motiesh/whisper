@@ -1,0 +1,89 @@
+name: Build Whisper
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Whisper-Windows
+          - os: macos-latest
+            name: Whisper-Mac-AppleSilicon
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install packages
+        run: pip install openai-whisper pyinstaller imageio-ffmpeg
+
+      - name: Create launcher
+        run: |
+          cat > launcher.py << 'EOF'
+          import multiprocessing, os, sys
+
+          base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+          os.environ["PATH"] = base + os.pathsep + os.environ.get("PATH", "")
+
+          def main():
+              from whisper.transcribe import cli
+              args = sys.argv[1:]
+              simple = not args or (len(args) == 1 and os.path.isfile(args[0]))
+              if simple:
+                  path = args[0] if args else input("Drag a video here and press Enter: ")
+                  path = path.strip().strip("\"'")
+                  if not os.path.isfile(path):
+                      path = path.replace("\\ ", " ")
+                  folder = os.path.dirname(os.path.abspath(path))
+                  sys.argv = [sys.argv[0], path, "--model", "turbo",
+                              "--output_format", "srt", "--output_dir", folder]
+              try:
+                  cli()
+              finally:
+                  if simple:
+                      input("Press Enter to close...")
+
+          if __name__ == "__main__":
+              multiprocessing.freeze_support()
+              main()
+          EOF
+
+      - name: Get ffmpeg
+        run: |
+          python -c "import imageio_ffmpeg, shutil, os; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), 'ffmpeg.exe' if os.name == 'nt' else 'ffmpeg')"
+
+      - name: Build
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then FF="ffmpeg.exe;."; else chmod +x ffmpeg; FF="ffmpeg:."; fi
+          pyinstaller --onedir --name whisper \
+            --collect-all whisper \
+            --collect-all tiktoken \
+            --collect-submodules tiktoken_ext \
+            --hidden-import tiktoken_ext.openai_public \
+            --add-binary "$FF" \
+            launcher.py
+
+      - name: Test
+        run: ./dist/whisper/whisper --help
+
+      - name: Zip
+        run: |
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a ../${{ matrix.name }}.zip whisper
+          else
+            zip -ry ../${{ matrix.name }}.zip whisper
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}.zip
