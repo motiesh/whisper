@@ -34,6 +34,8 @@ jobs:
           os.environ["PATH"] = base + os.pathsep + os.environ.get("PATH", "")
 
           def main():
+              for stream in (sys.stdout, sys.stderr):
+                  stream.reconfigure(encoding="utf-8", errors="replace")
               from whisper.transcribe import cli
               args = sys.argv[1:]
               simple = not args or (len(args) == 1 and os.path.isfile(args[0]))
